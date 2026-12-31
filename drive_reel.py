@@ -82,12 +82,22 @@ def build_edl(rushes):
         fail('step 6', 'the speech tool heard no words in the talking video: ' + json.dumps(
             [{k: r.get(k) for k in ('file', 'kind', 'speech')} for r in rushes['rushes']]))
     words = talk['words']
-    start = max(0.0, words[0]['start'] - 0.05)
-    end = min(talk['duration'], words[-1]['end'] + 0.25)
+    # As the skill asks: no dead air between pieces. Split the talking line wherever the speaker
+    # pauses (a gap of more than 0.35 s between two words), one piece per stretch of speech.
+    groups = [[words[0]]]
+    for word in words[1:]:
+        if word['start'] - groups[-1][-1]['end'] > 0.35:
+            groups.append([])
+        groups[-1].append(word)
+    pieces, length = [], 0.0
+    for group in groups:
+        start = max(0.0, group[0]['start'] - 0.05)
+        end = min(talk['duration'], group[-1]['end'] + 0.1)
+        pieces.append({'rush': talk['file'], 'in': round(start, 2), 'out': round(end, 2), 'sound': True})
+        length += end - start
     shop = next(r for r in rushes['rushes'] if r['file'] == 'shop.mp4')
-    pieces = [{'rush': talk['file'], 'in': round(start, 2), 'out': round(end, 2), 'sound': True},
-              {'rush': shop['file'], 'in': 1.0, 'out': 4.0, 'sound': False}]
-    length = (end - start) + 3.0
+    pieces.append({'rush': shop['file'], 'in': 1.0, 'out': 4.0, 'sound': False})
+    length += 3.0
     return {'version': 1, 'client': CLIENT, 'target_s': round(length), 'speed': 1.0,
             'pieces': pieces,
             'texts': [{'text': 'Fresh bread every morning', 'start': 0.0, 'end': 2.0, 'style': 'title'}]}
