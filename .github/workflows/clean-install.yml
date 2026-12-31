@@ -1,0 +1,150 @@
+# Clean-computer test of the Social by Horvyn package, on brand-new machines GitHub lends and wipes.
+# Each run: install the package exactly as published (from GitHub, like a customer), install the
+# reel tools with a bare PATH (no Git, no Python, no Homebrew visible), then make one reel from
+# start to finish with drive_reel.py playing Claude's part. A last job checks, read-only, that the
+# customer login door answers the way Claude expects before a login.
+name: Clean install test
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'        # every Monday 06:00 UTC, so a broken install is seen within a week
+permissions:
+  contents: read
+
+jobs:
+  reel:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: Mac Apple chip }
+          - { os: macos-15-intel, name: Mac Intel }
+          - { os: windows-latest, name: Windows }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # Claude's side: Claude Code, used only for its plugin commands (the Claude app uses the same ones).
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        id: py
+        with: { python-version: '3.12' }
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Add the package the customer way (marketplace, then plugin)
+        id: plugin
+        continue-on-error: true
+        shell: bash
+        run: |
+          claude plugin marketplace add Horvyn/social-by-horvyn
+          claude plugin install horvyn@social-by-horvyn
+          claude plugin list
+          claude plugin details horvyn@social-by-horvyn || true
+
+      - name: Find the reel programs inside the installed plugin
+        shell: bash
+        run: |
+          DIR=$(find "$HOME/.claude/plugins" -type f -name install_kit.py -path '*skills/reel/programs/*' 2>/dev/null | head -1 | xargs -r dirname)
+          if [ -z "$DIR" ]; then
+            echo "::error::The plugin did not install through Claude Code; using a plain copy of the package so the reel part still runs."
+            git clone --depth 1 https://github.com/Horvyn/social-by-horvyn.git "$RUNNER_TEMP/pkg"
+            DIR="$RUNNER_TEMP/pkg/skills/reel/programs"
+          fi
+          echo "PROGRAMS=$DIR" >> "$GITHUB_ENV"
+          echo "Programs folder: $DIR"
+
+      # The computer's own voice says a few sentences: the 'talking' video gets real words.
+      - name: Record a voice (Mac)
+        if: runner.os == 'macOS'
+        run: say -o "$RUNNER_TEMP/speech.aiff" "Hello, and welcome to Test Bakery. We bake fresh bread every morning, and today we have warm croissants waiting for you."
+      - name: Record a voice (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.SetOutputToWaveFile("$env:RUNNER_TEMP\speech.wav")
+          $s.Speak("Hello, and welcome to Test Bakery. We bake fresh bread every morning, and today we have warm croissants waiting for you.")
+          $s.Dispose()
+
+      # The install, the way Claude runs it, with nothing else on the PATH.
+      - name: Install the reel tools (Mac, bare PATH)
+        if: runner.os == 'macOS'
+        run: env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh "$PROGRAMS/install.sh"
+      - name: Install the reel tools (Windows, bare PATH)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:PROGRAMS\install.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install again (must repair nothing and still say READY)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$PROGRAMS/install.ps1"
+          else
+            env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh "$PROGRAMS/install.sh"
+          fi
+
+      - name: Make one reel from start to finish
+        shell: bash
+        env:
+          PROOF_DIR: ${{ runner.temp }}/proof
+        run: |
+          SPEECH="$RUNNER_TEMP/speech.aiff"; [ "$RUNNER_OS" = Windows ] && SPEECH="$RUNNER_TEMP/speech.wav"
+          if [ "$RUNNER_OS" = Windows ]; then
+            PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/WindowsPowerShell/v1.0" "${{ steps.py.outputs.python-path }}" drive_reel.py "$PROGRAMS" "$SPEECH"
+          else
+            env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin PROOF_DIR="$PROOF_DIR" "${{ steps.py.outputs.python-path }}" drive_reel.py "$PROGRAMS" "$SPEECH"
+          fi
+
+      - name: Keep the reel and pictures as proof
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-${{ matrix.os }}
+          path: ${{ runner.temp }}/proof
+          if-no-files-found: ignore
+
+      - name: Say whether the plugin installed the customer way
+        if: steps.plugin.outcome != 'success'
+        run: |
+          echo "::error::The package did not install through Claude Code's plugin commands."
+          exit 1
+
+  login-door:
+    name: Customer login door (read-only)
+    runs-on: ubuntu-latest
+    steps:
+      - name: The door asks for a login and points to its login server
+        run: |
+          set -eu
+          URL=https://social.horvyn.com/api/claude
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -D headers.txt -X POST "$URL" \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"install-test","version":"1"}}}')
+          echo "Status without a login: $CODE"; cat headers.txt
+          [ "$CODE" = 401 ] || { echo "::error::expected 401 without a login"; exit 1; }
+          META=$(grep -i '^www-authenticate:' headers.txt | sed -n 's/.*resource_metadata="\([^"]*\)".*/\1/p' | tr -d '\r')
+          [ -n "$META" ] || { echo "::error::no resource_metadata in WWW-Authenticate"; exit 1; }
+          echo "Resource metadata: $META"; curl -fsS "$META" | tee resource.json; echo
+          AS=$(python3 -c "import json;print(json.load(open('resource.json'))['authorization_servers'][0])")
+          echo "Login server: $AS"
+          WELL=$(python3 -c "import sys,urllib.parse as u;a=u.urlsplit(sys.argv[1]);print(f'{a.scheme}://{a.netloc}/.well-known/oauth-authorization-server{a.path.rstrip(\"/\")}')" "$AS")
+          curl -fsS "$WELL" | tee as.json || curl -fsS "${AS%/}/.well-known/oauth-authorization-server" | tee as.json
+          echo
+          python3 - <<'EOF'
+          import json
+          d = json.load(open('as.json'))
+          for key in ('authorization_endpoint', 'token_endpoint', 'registration_endpoint'):
+              assert d.get(key), f'missing {key}'
+              print(key, d[key])
+          assert 'S256' in d.get('code_challenge_methods_supported', []), 'no PKCE S256'
+          print('Login door: OK')
+          EOF
