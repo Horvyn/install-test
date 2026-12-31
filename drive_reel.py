@@ -15,6 +15,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 CLIENT = 'test-bakery'          # a made-up client: lowercase letters and dashes, as the skill asks
@@ -129,7 +130,16 @@ def main():
             'body': {'font': 'Montserrat', 'weight': 700, 'size': 64, 'color': '#FFFFFF',
                      'outline_color': '#000000', 'outline': 3, 'shadow': 1, 'position': 'bottom',
                      'animation': 'pop', 'words': 6}}})
-    out = reel(programs, 'step 4 font', 'get_font', CLIENT, 'Montserrat', '700')
+    # A free font must never be called "not free". GitHub's shared test machines can hit Google
+    # Fonts' hourly limit: the program then says "could not reach" and, like Claude, we try again.
+    for attempt in range(4):
+        out = reel(programs, 'step 4 font', 'get_font', CLIENT, 'Montserrat', '700', expect_ok=False)
+        if 'free collection' in out:
+            fail('step 4 font', 'a free font (Montserrat) was reported as not free')
+        if 'could not reach Google Fonts' not in out or attempt == 3:
+            break
+        print('Google Fonts refused for now: waiting 2 minutes, then trying again (as Claude would).')
+        time.sleep(120)
     if 'Family name for the look: Montserrat' not in out:
         fail('step 4 font', 'the font tool did not give back the family name Montserrat')
 
