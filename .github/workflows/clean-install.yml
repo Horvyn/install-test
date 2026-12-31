@@ -127,7 +127,9 @@ jobs:
         run: |
           set -eu
           URL=https://social.horvyn.com/api/claude
-          CODE=$(curl -s -o /dev/null -w '%{http_code}' -D headers.txt -X POST "$URL" \
+          # A one-off network glitch between GitHub's machine and the site is retried, not reported.
+          CODE=$(curl -s --connect-timeout 20 --max-time 40 --retry 3 --retry-all-errors --retry-delay 10 \
+            -o /dev/null -w '%{http_code}' -D headers.txt -X POST "$URL" \
             -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"install-test","version":"1"}}}')
           echo "Status without a login: $CODE"; cat headers.txt
