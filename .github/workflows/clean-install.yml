@@ -55,6 +55,7 @@ jobs:
             git clone --depth 1 https://github.com/Horvyn/social-by-horvyn.git "$RUNNER_TEMP/pkg"
             DIR="$RUNNER_TEMP/pkg/skills/reel/programs"
           fi
+          [ "$RUNNER_OS" = Windows ] && DIR=$(cygpath -w "$DIR")      # a Windows path for PowerShell
           echo "PROGRAMS=$DIR" >> "$GITHUB_ENV"
           echo "Programs folder: $DIR"
 
