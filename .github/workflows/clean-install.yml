@@ -119,6 +119,53 @@ jobs:
           echo "::error::The package did not install through Claude Code's plugin commands."
           exit 1
 
+  # Proves that a new version of the package reaches a copy already installed, with the same
+  # check Claude's automatic update uses (the package has no version number, so each new commit
+  # counts as a new version). A private copy of the package stands in for GitHub, so nothing is
+  # ever pushed to the real package. The automatic timer itself only runs inside a logged-in Claude
+  # session, so this job runs the update by hand; the timer is Anthropic's documented behaviour.
+  update:
+    name: Package update reaches an installed copy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Make a private copy of the package, as its own git repository
+        run: |
+          set -eu
+          git clone --depth 1 https://github.com/Horvyn/social-by-horvyn.git "$RUNNER_TEMP/src"
+          mkdir "$RUNNER_TEMP/mkt" && cp -r "$RUNNER_TEMP/src/." "$RUNNER_TEMP/mkt/" && rm -rf "$RUNNER_TEMP/mkt/.git"
+          cd "$RUNNER_TEMP/mkt"
+          git init -q -b main && git -c user.name=test -c user.email=test@example.invalid add -A
+          git -c user.name=test -c user.email=test@example.invalid commit -qm "version A"
+      - name: Install the package from the copy (version A)
+        run: |
+          set -eu
+          claude plugin marketplace add "$RUNNER_TEMP/mkt"
+          claude plugin install horvyn@social-by-horvyn
+          echo "--- installed_plugins.json, version A"; cat "$HOME/.claude/plugins/installed_plugins.json"
+          if grep -rq "UPDATE-PROOF-$GITHUB_RUN_ID" "$HOME/.claude/plugins"; then echo "::error::marker present before the update"; exit 1; fi
+      - name: Publish a visible change in the copy (version B)
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/mkt"
+          echo "UPDATE-PROOF-$GITHUB_RUN_ID" >> README.md
+          git -c user.name=test -c user.email=test@example.invalid commit -qam "version B"
+      - name: Update the way Claude does, then check the installed copy changed
+        run: |
+          set -eu
+          claude plugin marketplace update social-by-horvyn
+          claude plugin update horvyn@social-by-horvyn
+          echo "--- installed_plugins.json, after the update"; cat "$HOME/.claude/plugins/installed_plugins.json"
+          if grep -rlq "UPDATE-PROOF-$GITHUB_RUN_ID" "$HOME/.claude/plugins"; then
+            echo "Update proof: version B reached the installed copy."
+            grep -rl "UPDATE-PROOF-$GITHUB_RUN_ID" "$HOME/.claude/plugins"
+          else
+            echo "::error::the change did not reach the installed copy"; exit 1
+          fi
+
   login-door:
     name: Customer login door (read-only)
     runs-on: ubuntu-latest
